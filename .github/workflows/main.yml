@@ -13,17 +13,34 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          submodules: recursive   # third_party may be submodules
+          submodules: recursive
 
-      - name: Show Xcode version
-        run: xcodebuild -version
-
-      - name: Locate Demo project
+      - name: List Xcodes and iOS SDKs
         run: |
-          ls -la demo/
-          find demo -maxdepth 2 -name "*.xcodeproj"
+          echo "=== Installed Xcodes ==="
+          ls -d /Applications/Xcode*.app || true
+          for x in /Applications/Xcode*.app; do
+            echo "== $x =="
+            "$x/Contents/Developer/usr/bin/xcodebuild" -showsdks 2>/dev/null | grep -i iphoneos || true
+          done
 
-      - name: Build Demo (unsigned)
+      - name: Select newest Xcode
+        id: pickxcode
+        run: |
+          NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Selecting: $NEWEST"
+          sudo xcode-select -s "$NEWEST"
+          xcodebuild -version
+          echo "=== iOS SDKs available ==="
+          xcodebuild -showsdks | grep -i iphoneos || true
+          if xcodebuild -showsdks | grep -qi "iphoneos27"; then
+            echo "has_ios27=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ios27=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Demo (with iOS 27 SDK)
+        if: steps.pickxcode.outputs.has_ios27 == 'true'
         working-directory: demo
         run: |
           set -o pipefail
@@ -36,6 +53,28 @@ jobs:
             -sdk iphoneos \
             -derivedDataPath ../build \
             ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build | tee ../build.log
+
+      - name: Build Demo (fallback, deployment target 18.5)
+        if: steps.pickxcode.outputs.has_ios27 == 'false'
+        working-directory: demo
+        run: |
+          set -o pipefail
+          PROJ=$(ls -d *.xcodeproj | head -n 1)
+          echo "Using project: $PROJ (no iOS 27 SDK; lowering deployment target)"
+          xcodebuild \
+            -project "$PROJ" \
+            -scheme Demo \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ../build \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=18.5 \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGNING_REQUIRED=NO \
