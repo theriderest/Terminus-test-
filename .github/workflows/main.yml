@@ -7,7 +7,9 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    # Use xcode-27 (Apple Silicon) if iOS 27 SDK is required;
+    # swap back to macos-15-intel if you want Intel runner availability with fallback.
+    runs-on: xcode-27
 
     steps:
       - name: Checkout repository
@@ -27,7 +29,12 @@ jobs:
       - name: Select newest Xcode
         id: pickxcode
         run: |
+          set -e
           NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          if [ -z "$NEWEST" ]; then
+            echo "No Xcode installation found."
+            exit 1
+          fi
           echo "Selecting: $NEWEST"
           sudo xcode-select -s "$NEWEST"
           xcodebuild -version
@@ -39,34 +46,24 @@ jobs:
             echo "has_ios27=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build Demo (with iOS 27 SDK)
-        if: steps.pickxcode.outputs.has_ios27 == 'true'
+      - name: Build Demo
         working-directory: demo
         run: |
-          set -o pipefail
-          PROJ=$(ls -d *.xcodeproj | head -n 1)
-          echo "Using project: $PROJ"
-          xcodebuild \
-            -project "$PROJ" \
-            -scheme Demo \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath ../build \
-            ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            PROVISIONING_PROFILE_SPECIFIER="" \
-            build | tee ../build.log
+          set -euo pipefail
+          PROJ=$(ls -d *.xcodeproj 2>/dev/null | head -n 1 || true)
+          if [ -z "$PROJ" ]; then
+            echo "No .xcodeproj found in demo/"
+            exit 1
+          fi
 
-      - name: Build Demo (fallback, deployment target 18.5)
-        if: steps.pickxcode.outputs.has_ios27 == 'false'
-        working-directory: demo
-        run: |
-          set -o pipefail
-          PROJ=$(ls -d *.xcodeproj | head -n 1)
-          echo "Using project: $PROJ (no iOS 27 SDK; lowering deployment target)"
+          EXTRA_ARGS=()
+          if [ "${{ steps.pickxcode.outputs.has_ios27 }}" != "true" ]; then
+            echo "Using project: $PROJ (no iOS 27 SDK; lowering deployment target to 18.5)"
+            EXTRA_ARGS+=("IPHONEOS_DEPLOYMENT_TARGET=18.5")
+          else
+            echo "Using project: $PROJ (with iOS 27 SDK)"
+          fi
+
           xcodebuild \
             -project "$PROJ" \
             -scheme Demo \
@@ -74,7 +71,7 @@ jobs:
             -sdk iphoneos \
             -derivedDataPath ../build \
             ONLY_ACTIVE_ARCH=NO \
-            IPHONEOS_DEPLOYMENT_TARGET=18.5 \
+            "${EXTRA_ARGS[@]}" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGNING_REQUIRED=NO \
@@ -84,12 +81,14 @@ jobs:
 
       - name: Package IPA
         run: |
+          set -e
           APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "Demo.app" | head -n 1)
           echo "Found app: $APP_PATH"
           if [ -z "$APP_PATH" ]; then
             echo "No Demo.app found, failing."
             exit 1
           fi
+          rm -rf Payload Terminus-Demo-unsigned.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -r Terminus-Demo-unsigned.ipa Payload
@@ -108,3 +107,4 @@ jobs:
         with:
           name: build-log
           path: build.log
+          if-no-files-found: ignore
