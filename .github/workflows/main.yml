@@ -7,8 +7,6 @@ on:
 
 jobs:
   build:
-    # Use xcode-27 (Apple Silicon) if iOS 27 SDK is required;
-    # swap back to macos-15-intel if you want Intel runner availability with fallback.
     runs-on: xcode-27
 
     steps:
@@ -71,7 +69,7 @@ jobs:
             -sdk iphoneos \
             -derivedDataPath ../build \
             ONLY_ACTIVE_ARCH=NO \
-            "${EXTRA_ARGS[@]}" \
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGNING_REQUIRED=NO \
