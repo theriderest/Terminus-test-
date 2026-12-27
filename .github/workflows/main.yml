@@ -1,0 +1,71 @@
+name: Build Terminus Demo IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive   # third_party may be submodules
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Locate Demo project
+        run: |
+          ls -la demo/
+          find demo -maxdepth 2 -name "*.xcodeproj"
+
+      - name: Build Demo (unsigned)
+        working-directory: demo
+        run: |
+          set -o pipefail
+          PROJ=$(ls -d *.xcodeproj | head -n 1)
+          echo "Using project: $PROJ"
+          xcodebuild \
+            -project "$PROJ" \
+            -scheme Demo \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ../build \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build | tee ../build.log
+
+      - name: Package IPA
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "Demo.app" | head -n 1)
+          echo "Found app: $APP_PATH"
+          if [ -z "$APP_PATH" ]; then
+            echo "No Demo.app found, failing."
+            exit 1
+          fi
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r Terminus-Demo-unsigned.ipa Payload
+          ls -lh Terminus-Demo-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Terminus-Demo-ipa
+          path: Terminus-Demo-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
